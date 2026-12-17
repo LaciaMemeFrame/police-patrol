@@ -1,0 +1,5 @@
+scripts/.data/
+*.log
+*.bak
+*.tmp
+.vscode/
