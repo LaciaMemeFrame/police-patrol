@@ -1,4 +1,4 @@
--- Police Patrol (прототип v0.5) для VISE / larp-more-better / GTA VI 1.0.2.1
+-- Police Patrol (прототип v0.6) для VISE / larp-more-better / GTA VI 1.0.2.1
 -- Клавиатура: F3 — смена, E — задержать, Q — штраф.
 -- Геймпад: LB/L1 + D-Pad вниз — смена, LB/L1 + D-Pad влево — задержать, LB/L1 + D-Pad вверх — штраф.
 -- NPC после выполнения не исчезают: играют анимацию, говорят реплику и отпускаются в мир.
@@ -58,6 +58,7 @@ local CALLS = {
         xp_arrest = 70,
         xp_fine = 30,
         flee = false,
+        victim = true,
     },
     {
         kind = "runner",
@@ -68,6 +69,17 @@ local CALLS = {
         xp_arrest = 85,
         xp_fine = 25,
         flee = true,
+    },
+    {
+        kind = "theft",
+        title = "Кража на улице",
+        desc = "Подозреваемый украл сумку. Задержите его или выпишите штраф.",
+        reward_arrest = 400,
+        reward_fine = 180,
+        xp_arrest = 65,
+        xp_fine = 28,
+        flee = false,
+        victim = true,
     },
 }
 
@@ -87,16 +99,30 @@ local FLEE_LINES = {
 }
 local FIGHT_LINES = {
     { text = "Он сам начал, офицер!", voice = "fight_1" },
+    { text = "Он первый начал, я защищался!", voice = "suspect_fight_2" },
+}
+local THEFT_LINES = {
+    { text = "Я ничего не брал, это ошибка!", voice = "suspect_steal_1" },
+    { text = "Ладно, забирайте, только не стреляйте!", voice = "suspect_steal_2" },
 }
 local APPROACH_LINES = {
     { text = "Что вам нужно, офицер?", voice = "approach_1" },
     { text = "Я ничего не нарушал!", voice = "approach_2" },
     { text = "У меня всё в порядке с документами.", voice = "approach_3" },
 }
+local VICTIM_FIGHT_LINES = {
+    { text = "Офицер, помогите! Он на меня напал!", voice = "victim_f1" },
+}
+local VICTIM_THEFT_LINES = {
+    { text = "Офицер, он украл у меня сумку!", voice = "victim_m1" },
+}
+local VICTIM_THANKS_F = { text = "Спасибо, офицер! Вы вовремя.", voice = "victim_f2" }
+local VICTIM_THANKS_M = { text = "Спасибо, офицер, вы его поймали.", voice = "victim_m2" }
 local DISPATCH_BY_KIND = {
     suspicious = { text = "Внимание, патрульный экипаж. Подозрительный гражданин. Следуйте к метке.", voice = "dispatch_suspicious" },
     fight = { text = "Внимание, патрульный экипаж. Драка на улице. Следуйте к метке.", voice = "dispatch_fight" },
     runner = { text = "Внимание, патрульный экипаж. Подозреваемый скрывается. Следуйте к метке.", voice = "dispatch_runner" },
+    theft = { text = "Внимание, патрульный экипаж. Кража на улице. Следуйте к метке.", voice = "dispatch_theft" },
 }
 local ONSITE_LINE = { text = "Вы на месте. Осмотритесь и проверьте подозреваемого.", voice = "dispatch_onscene" }
 local CANCEL_LINE = { text = "Вызов отменён. Продолжайте патрулирование.", voice = "dispatch_cancel" }
@@ -105,6 +131,24 @@ local SHIFT_END_LINE = { text = "Смена окончена. Конец свя�
 
 local function rnd_range(a, b)
     return a + math.random() * (b - a)
+end
+
+local DIRECTIONS = {
+    "к северу",
+    "к северо-востоку",
+    "к востоку",
+    "к юго-востоку",
+    "к югу",
+    "к юго-западу",
+    "к западу",
+    "к северо-западу",
+}
+
+local function dir_phrase(dx, dy)
+    local ang = math.deg(math.atan2(dx, dy))
+    if ang < 0 then ang += 360.0 end
+    local idx = math.floor((ang + 22.5) / 45.0) % 8 + 1
+    return DIRECTIONS[idx]
 end
 
 local clock_ms = 0.0
@@ -183,6 +227,9 @@ local cleanup_due = nil
 local cleanup_handles = nil
 local toast_text = nil
 local toast_until = 0
+local shift_stats = { calls = 0, arrested = 0, fined = 0, earned = 0 }
+local pending_line = nil
+local pending_at = 0
 
 local hud_dist = nil
 local hud_time_left = nil
@@ -304,10 +351,16 @@ local function release_suspects(handles)
 end
 
 local function finish_call(release_now, delay_s)
+    pending_line = nil
     if call then
         local handles = {}
         for _, h in ipairs(call.suspects) do
             handles[#handles + 1] = h
+        end
+        if call.victims then
+            for _, h in ipairs(call.victims) do
+                handles[#handles + 1] = h
+            end
         end
         if release_now then
             release_suspects(handles)
@@ -343,10 +396,14 @@ local function pay_and_reward(arrested, near_handle)
     stats.calls += 1
     stats.earned += cash
     stats.xp += xp
+    shift_stats.calls += 1
+    shift_stats.earned += cash
     if arrested then
         stats.arrested += 1
+        shift_stats.arrested += 1
     else
         stats.fined += 1
+        shift_stats.fined += 1
     end
 
     -- Анимация и реплика
@@ -358,6 +415,10 @@ local function pay_and_reward(arrested, near_handle)
     else
         play_hands_up(near_handle, 3500)
         say(FINE_LINES)
+    end
+    if def.victim and call.victims and #call.victims > 0 then
+        pending_line = if def.kind == "theft" then VICTIM_THANKS_M else VICTIM_THANKS_F
+        pending_at = now_ms() + 2800.0
     end
 
     local paid = false
@@ -464,6 +525,7 @@ local function dispatch_call()
         state = "enroute",
         started_ms = now_ms(),
         suspects = {},
+        victims = {},
         pending = suspect_count,
         fleeing = false,
         line_played = false,
@@ -514,7 +576,33 @@ local function dispatch_call()
             end
         end)
     end
-    show_toast(string.format("Диспетчер: %s  •  %.0f м", def.title, WorldNav.dist2d(px, py, spot.x, spot.y)), 5.0)
+    if def.victim then
+        local vmodel = SUSPECT_MODELS[math.random(1, #SUSPECT_MODELS)]
+        local vx = spot.x + rnd_range(2.0, 4.0)
+        local vy = spot.y + rnd_range(1.0, 3.0)
+        cast:spawn_async({
+            model = vmodel,
+            x = vx,
+            y = vy,
+            z = spot.z,
+            heading = WorldNav.heading_between(vx, vy, spot.x, spot.y),
+            snap_ground = true,
+            block_non_temp_events = false,
+            behavior = "wander",
+            wander_radius = 2.0,
+            tag = "victim",
+        }, function(ped, err)
+            if ped ~= nil then
+                c.victims[#c.victims + 1] = ped
+                vise.log(string.format("[police] victim spawned kind=%s", def.kind))
+            else
+                vise.log("[police] victim spawn failed: " .. tostring(err))
+            end
+        end)
+    end
+    local dist = WorldNav.dist2d(px, py, spot.x, spot.y)
+    local dp = dir_phrase(spot.x - px, spot.y - py)
+    show_toast(string.format("Диспетчер: %s — %.0f м %s", def.title, dist, dp), 6.0)
     notice("tip", "Новый вызов: " .. def.title)
     say_line(DISPATCH_BY_KIND[def.kind] or DISPATCH_BY_KIND.suspicious)
     vise.log(string.format("[police] dispatched kind=%s at %.0f, %.0f, %.0f", def.kind, spot.x, spot.y, spot.z))
@@ -529,6 +617,7 @@ local function start_shift()
         return
     end
     shift_active = true
+    shift_stats = { calls = 0, arrested = 0, fined = 0, earned = 0 }
     cooldown_until = now_ms() + 1500.0
     notice("tip", "Смена начата. Диспетчер на связи.")
     show_toast("Смена начата — ожидайте вызов", 4.0)
@@ -545,10 +634,11 @@ local function end_shift()
     finish_call(true)
     cleanup_handles = nil
     cleanup_due = nil
-    notice("tip", "Смена окончена.")
-    show_toast("Смена окончена", 4.0)
+    local summary = string.format("Итог смены: вызовов %d • задержано %d • штрафов %d • заработано $%d", shift_stats.calls, shift_stats.arrested, shift_stats.fined, shift_stats.earned)
+    notice("tip", summary)
+    show_toast(summary, 8.0)
     say_line(SHIFT_END_LINE)
-    vise.log("[police] shift ended")
+    vise.log(string.format("[police] shift ended calls=%d arrested=%d fined=%d earned=%d", shift_stats.calls, shift_stats.arrested, shift_stats.fined, shift_stats.earned))
 end
 
 local function suspect_distances(px, py, pz)
@@ -588,6 +678,12 @@ end
 
 local function tick_shift(dt)
     local t = now_ms()
+
+    if pending_line ~= nil and t >= pending_at then
+        local line = pending_line
+        pending_line = nil
+        say_line(line)
+    end
 
     if cleanup_due ~= nil and t >= cleanup_due then
         cleanup_due = nil
@@ -634,7 +730,13 @@ local function tick_shift(dt)
         if c.state == "enroute" and hud_dist <= ONSITE_RADIUS then
             c.state = "onscene"
             show_toast("Вы на месте! Подойдите к подозреваемому", 5.0)
-            say_line(ONSITE_LINE)
+            if def.kind == "fight" then
+                say(VICTIM_FIGHT_LINES)
+            elseif def.kind == "theft" then
+                say(VICTIM_THEFT_LINES)
+            else
+                say_line(ONSITE_LINE)
+            end
             vise.log(string.format("[police] onscene kind=%s dist=%.0f", def.kind, hud_dist))
         elseif c.state == "onscene" and hud_dist > ONSITE_RADIUS * 1.8 then
             c.state = "enroute"
@@ -684,6 +786,9 @@ local function tick_shift(dt)
                 if def.kind == "fight" and not c.line_played then
                     c.line_played = true
                     say(FIGHT_LINES)
+                elseif def.kind == "theft" and not c.line_played then
+                    c.line_played = true
+                    say(THEFT_LINES)
                 elseif not def.flee or not c.fleeing then
                     say(APPROACH_LINES)
                 end
