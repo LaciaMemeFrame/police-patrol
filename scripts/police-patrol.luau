@@ -1,4 +1,4 @@
--- Police Patrol (прототип v0.3) для VISE / larp-more-better / GTA VI 1.0.2.1
+-- Police Patrol (прототип v0.4) для VISE / larp-more-better / GTA VI 1.0.2.1
 -- Клавиатура: F3 — смена, E — задержать, Q — штраф.
 -- Геймпад: LB/L1 + D-Pad вниз — смена, LB/L1 + D-Pad влево — задержать, LB/L1 + D-Pad вверх — штраф.
 -- NPC после выполнения не исчезают: играют анимацию, говорят реплику и отпускаются в мир.
@@ -697,122 +697,116 @@ local function pad_line_text()
     return string.format("%s: %s + D-Pad влево — задержать • %s + вверх — штраф • %s + вниз — смена", brand, pad_lb, pad_lb, pad_lb)
 end
 
+local function draw_centered_parts(cx, y, parts)
+    local total = 0.0
+    local widths = {}
+    for i = 1, #parts do
+        local tw = vise.ui.measure_text(parts[i].text)
+        widths[i] = tw
+        total += tw
+    end
+    local x = cx - total * 0.5
+    for i = 1, #parts do
+        local p = parts[i]
+        hud_text(x, y, p.text, p.r, p.g, p.b, p.a or 1.0)
+        x += widths[i]
+    end
+    return total
+end
+
+local function P(text, r, g, b, a)
+    return { text = text, r = r, g = g, b = b, a = a or 1.0 }
+end
+
 vise.ui.on_hud(function()
     local vw, vh = vise.ui.viewport_size()
     if type(vw) ~= "number" or vw <= 0 then vw = 1920.0 end
-    local w = 600.0
-    local x = math.floor((vw - w) * 0.5)
-    local y = 22.0
+    if type(vh) ~= "number" or vh <= 0 then vh = 1080.0 end
+    local cx = vw * 0.5
+    local base_y = vh - 66.0
+    local sub_y = base_y - 22.0
+    local pad_y = base_y - 44.0
     local active_call = shift_active and call ~= nil
-    local ph = if pad_connected then 20.0 else 0.0
-    local h = 96.0 + ph
-    if active_call then
-        h = 168.0 + ph
-    end
-
-    -- тень + панель
-    vise.ui.draw_rect(x - 4.0, y - 3.0, w + 8.0, h + 9.0, 0.0, 0.0, 0.0, 0.35, 18.0)
-    vise.ui.draw_rect(x, y, w, h, 0.048, 0.068, 0.115, 0.94, 14.0)
-    vise.ui.draw_rect_outline(x, y, w, h, 0.24, 0.44, 0.86, 0.70, 14.0, 1.5)
-    local strip_r, strip_g, strip_b = 0.25, 0.55, 1.0
-    if active_call then
-        strip_r, strip_g, strip_b = 0.30, 0.62, 1.0
-        if call.state == "onscene" then
-            strip_r, strip_g, strip_b = 1.0, 0.66, 0.20
-        end
-    end
-    vise.ui.draw_rect(x + 16.0, y, w - 32.0, 2.0, strip_r, strip_g, strip_b, 0.95, 1.0)
 
     if active_call then
         local c = call
         local def = c.def
-        local st_text = if c.state == "onscene" then "НА МЕСТЕ" else "В ПУТИ"
+        local st_text = "● В ПУТИ"
         local st_r, st_g, st_b = 0.35, 0.85, 1.0
-        if c.state == "onscene" then
-            st_r, st_g, st_b = 1.0, 0.72, 0.25
-        end
-        pill(x + 16.0, y + 12.0, st_text, st_r, st_g, st_b)
-        local rk = rank_for(stats.xp)
-        local right = string.format("$%d  •  %d выз.", stats.earned, stats.calls)
-        local rw = vise.ui.measure_text(right)
-        hud_text(x + w - 16.0 - rw, y + 15.0, right, 0.62, 0.70, 0.84, 0.95)
-
-        hud_bold(x + 16.0, y + 42.0, def.title, 1.0, 0.82, 0.32, 1.0)
-
         local dist_label = "До метки"
         local dist_val = hud_dist
-        if c.state == "onscene" and hud_suspect_dist ~= nil then
-            dist_label = "До подозреваемого"
-            dist_val = hud_suspect_dist
+        if c.state == "onscene" then
+            st_text = "● НА МЕСТЕ"
+            st_r, st_g, st_b = 1.0, 0.72, 0.25
+            if hud_suspect_dist ~= nil then
+                dist_label = "До подозреваемого"
+                dist_val = hud_suspect_dist
+            end
         end
         local dist_str = if dist_val ~= nil then string.format("%.0f м", dist_val) else "-- м"
         local time_str = if hud_time_left ~= nil then string.format("%d с", hud_time_left) else "-- с"
-        local info = string.format("%s: %s      Осталось: %s", dist_label, dist_str, time_str)
-        hud_text(x + 16.0, y + 66.0, info, 0.86, 0.91, 0.99, 0.98)
+        draw_centered_parts(cx, base_y, {
+            P(st_text, st_r, st_g, st_b, 1.0),
+            P("   •   ", 0.55, 0.62, 0.75, 0.9),
+            P(def.title, 1.0, 0.84, 0.38, 1.0),
+            P("   •   ", 0.55, 0.62, 0.75, 0.9),
+            P(dist_label .. ": " .. dist_str, 0.92, 0.95, 1.0, 1.0),
+            P("   •   ", 0.55, 0.62, 0.75, 0.9),
+            P("Осталось: " .. time_str, 0.92, 0.95, 1.0, 1.0),
+        })
 
-        -- блок подсказки
-        local bx, by, bw, bh = x + 16.0, y + 92.0, w - 32.0, 42.0
-        vise.ui.draw_rect(bx, by, bw, bh, 0.02, 0.03, 0.06, 0.65, 9.0)
         if hud_near then
-            local kw1 = keycap(bx + 10.0, by + 9.0, KEY_ARREST, 0.35, 0.95, 0.50)
-            hud_text(bx + 10.0 + kw1 + 8.0, by + 13.0, "ЗАДЕРЖАТЬ", 0.55, 1.0, 0.65, 1.0)
-            local x2 = bx + 10.0 + kw1 + 8.0 + vise.ui.measure_text("ЗАДЕРЖАТЬ") + 22.0
-            local kw2 = keycap(x2, by + 9.0, KEY_FINE, 1.0, 0.78, 0.30)
-            hud_text(x2 + kw2 + 8.0, by + 13.0, "ШТРАФ", 1.0, 0.86, 0.45, 1.0)
-            local reward = string.format("E: +$%d   Q: +$%d", def.reward_arrest, def.reward_fine)
-            local rw2 = vise.ui.measure_text(reward)
-            hud_text(bx + bw - 10.0 - rw2, by + 13.0, reward, 0.70, 0.78, 0.92, 0.95)
+            draw_centered_parts(cx, sub_y, {
+                P("[E]", 0.55, 1.0, 0.62, 1.0),
+                P(string.format(" ЗАДЕРЖАТЬ (+$%d)", def.reward_arrest), 0.62, 1.0, 0.68, 1.0),
+                P("      ", 1.0, 1.0, 1.0, 1.0),
+                P("[Q]", 1.0, 0.82, 0.38, 1.0),
+                P(string.format(" ШТРАФ (+$%d)", def.reward_fine), 1.0, 0.88, 0.52, 1.0),
+            })
         elseif c.state == "onscene" then
             if def.flee and c.fleeing then
-                hud_text(bx + 12.0, by + 13.0, "Подозреваемый убегает — догоните его (E рядом ≤ 5 м)", 1.0, 0.62, 0.42, 1.0)
+                draw_centered_parts(cx, sub_y, {
+                    P("Подозреваемый убегает — догоните его (E рядом ≤ 5 м)", 1.0, 0.62, 0.42, 1.0),
+                })
             else
-                hud_text(bx + 12.0, by + 13.0, "Выйдите из машины и подойдите к подозреваемому (≤ 4 м)", 1.0, 0.86, 0.45, 1.0)
+                draw_centered_parts(cx, sub_y, {
+                    P("Выйдите из машины и подойдите к подозреваемому (≤ 4 м)", 1.0, 0.86, 0.50, 1.0),
+                })
             end
         else
-            hud_text(bx + 12.0, by + 13.0, "Следуйте по GPS к метке на карте", 0.72, 0.88, 1.0, 1.0)
+            draw_centered_parts(cx, sub_y, {
+                P("Следуйте по GPS к метке на карте", 0.78, 0.90, 1.0, 1.0),
+            })
         end
-
-        local foot = string.format("%s  •  %d XP", rk, stats.xp)
-        hud_text(x + 16.0, y + 143.0, foot, 0.62, 0.70, 0.84, 0.95)
-        local fw = vise.ui.measure_text(foot)
-        local kw3 = keycap(x + 16.0 + fw + 18.0, y + 139.0, KEY_SHIFT, 0.60, 0.70, 0.95)
-        hud_text(x + 16.0 + fw + 18.0 + kw3 + 7.0, y + 143.0, "завершить смену", 0.62, 0.70, 0.84, 0.95)
     elseif shift_active then
-        pill(x + 16.0, y + 12.0, "ПАТРУЛИРОВАНИЕ", 0.35, 0.85, 1.0)
-        local rk = rank_for(stats.xp)
-        local right = string.format("$%d  •  %d выз.", stats.earned, stats.calls)
-        local rw = vise.ui.measure_text(right)
-        hud_text(x + w - 16.0 - rw, y + 15.0, right, 0.62, 0.70, 0.84, 0.95)
-        hud_bold(x + 16.0, y + 42.0, "Ожидание вызова…", 0.90, 0.94, 1.0, 1.0)
-        local kw = keycap(x + 16.0, y + 64.0, KEY_SHIFT, 1.0, 0.72, 0.30)
-        hud_text(x + 16.0 + kw + 8.0, y + 68.0, "завершить смену   •   " .. rk .. "  •  " .. stats.xp .. " XP", 0.66, 0.74, 0.88, 0.95)
+        draw_centered_parts(cx, base_y, {
+            P("● ПАТРУЛИРОВАНИЕ", 0.35, 0.85, 1.0, 1.0),
+            P("   •   ", 0.55, 0.62, 0.75, 0.9),
+            P("Ожидание вызова…", 0.92, 0.95, 1.0, 1.0),
+            P("   •   ", 0.55, 0.62, 0.75, 0.9),
+            P("[" .. KEY_SHIFT .. "] завершить смену", 0.72, 0.80, 0.94, 0.95),
+        })
     else
-        pill(x + 16.0, y + 12.0, "СВОБОДНО", 0.60, 0.68, 0.82)
-        local rk = rank_for(stats.xp)
-        local right = string.format("$%d  •  %d выз.", stats.earned, stats.calls)
-        local rw = vise.ui.measure_text(right)
-        hud_text(x + w - 16.0 - rw, y + 15.0, right, 0.62, 0.70, 0.84, 0.95)
-        local kw = keycap(x + 16.0, y + 42.0, KEY_SHIFT, 0.40, 0.75, 1.0)
-        hud_text(x + 16.0 + kw + 10.0, y + 46.0, "Начать смену полицейского патруля", 0.95, 0.97, 1.0, 1.0)
-        hud_text(x + 16.0, y + 72.0, rk .. "  •  " .. stats.xp .. " XP  •  Дальше: нажмите " .. KEY_SHIFT .. ", езжайте к метке, E — задержать, Q — штраф", 0.60, 0.68, 0.82, 0.95)
+        draw_centered_parts(cx, base_y, {
+            P("[" .. KEY_SHIFT .. "]", 0.55, 0.82, 1.0, 1.0),
+            P("  Начать смену полицейского патруля", 0.95, 0.97, 1.0, 1.0),
+        })
+        draw_centered_parts(cx, sub_y, {
+            P("Диспетчер выдаст вызов • задержание, штрафы, звания", 0.66, 0.74, 0.88, 0.92),
+        })
     end
 
-    -- строка подсказок геймпада внизу панели
     if pad_connected then
         local pl = pad_line_text()
-        local py = if active_call then y + 162.0 else y + 78.0
-        hud_text(x + 16.0, py, pl, 0.74, 0.84, 1.0, 0.95)
+        draw_centered_parts(cx, pad_y, { P(pl, 0.74, 0.84, 1.0, 0.92) })
     end
 
     if toast_text ~= nil and now_ms() <= toast_until then
+        local toast_y = if pad_connected then pad_y - 26.0 else sub_y - 26.0
         local tw = vise.ui.measure_text(toast_text)
-        local w2 = math.max(280.0, math.min(760.0, tw + 30.0))
-        local x2 = math.floor((vw - w2) * 0.5)
-        local y2 = y + h + 10.0
-        vise.ui.draw_rect(x2 - 3.0, y2 - 2.0, w2 + 6.0, 36.0, 0.0, 0.0, 0.0, 0.35, 12.0)
-        vise.ui.draw_rect(x2, y2, w2, 32.0, 0.06, 0.08, 0.13, 0.95, 10.0)
-        vise.ui.draw_rect_outline(x2, y2, w2, 32.0, 1.0, 0.76, 0.30, 0.85, 10.0, 1.3)
-        vise.ui.draw_text(x2 + 15.0, y2 + 8.0, toast_text, 0.98, 0.98, 1.0, 1.0)
+        local x2 = cx - tw * 0.5
+        vise.ui.draw_text(x2 + 1.0, toast_y + 1.0, toast_text, 0.0, 0.0, 0.0, 0.85)
+        vise.ui.draw_text(x2, toast_y, toast_text, 1.0, 0.86, 0.45, 1.0)
     end
 end)
 
